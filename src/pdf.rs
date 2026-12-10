@@ -129,7 +129,7 @@ impl Content {
 
 /// Larghezze Helvetica (millesimi di em) per i caratteri ASCII 32..=126.
 #[rustfmt::skip]
-const REGULAR: [u16; 95] = [
+pub const REGULAR: [u16; 95] = [
     278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
     556, 556, 556, 556, 556, 556, 556, 556, 556, 556,
     278, 278, 584, 584, 584, 556, 1015,
@@ -141,7 +141,7 @@ const REGULAR: [u16; 95] = [
 
 /// Come sopra, per Helvetica-Bold.
 #[rustfmt::skip]
-const BOLD: [u16; 95] = [
+pub const BOLD: [u16; 95] = [
     278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
     556, 556, 556, 556, 556, 556, 556, 556, 556, 556,
     333, 333, 584, 584, 584, 611, 975,
@@ -153,7 +153,7 @@ const BOLD: [u16; 95] = [
 
 /// Larghezza del testo al corpo dato. Le lettere accentate valgono quanto la lettera base;
 /// per gli altri simboli è una stima, che incide solo su centratura e a capo.
-fn text_width(s: &str, widths: &[u16; 95], size: f32) -> f32 {
+pub fn text_width(s: &str, widths: &[u16; 95], size: f32) -> f32 {
     let units: u32 = s
         .chars()
         .map(|c| {
@@ -168,6 +168,12 @@ fn text_width(s: &str, widths: &[u16; 95], size: f32) -> f32 {
                 'Ì'..='Ï' => 'I',
                 'Ò'..='Ö' => 'O',
                 'Ù'..='Ü' => 'U',
+                // Punteggiatura tipografica, frequente nei Markdown.
+                '—' | '…' | '™' => return 1000,
+                '–' | '€' => return 556,
+                '•' => return 350,
+                '“' | '”' => return 333,
+                '‘' | '’' => return 222,
                 _ => c,
             };
             (base as usize).checked_sub(32).and_then(|i| widths.get(i)).copied().unwrap_or(556) as u32
@@ -194,12 +200,17 @@ fn wrap(text: &str, max: f32, size: f32) -> Vec<String> {
     lines
 }
 
-/// Testo come stringa esadecimale PDF in WinAnsi (Latin-1 più €); il resto diventa '?'.
-fn hex_string(s: &str) -> String {
+/// I caratteri che WinAnsi mette tra 0x80 e 0x9F, in ordine; '\0' = posto vuoto.
+const WIN_ANSI: [char; 32] = [
+    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0',
+    '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
+];
+
+/// Testo come stringa esadecimale PDF in WinAnsi; ciò che non vi rientra diventa '?'.
+pub fn hex_string(s: &str) -> String {
     let bytes = s.chars().map(|c| match c as u32 {
         0x20..=0x7e | 0xa0..=0xff => c as u8,
-        0x20ac => 0x80,
-        _ => b'?',
+        _ => WIN_ANSI.iter().position(|&w| w == c && w != '\0').map_or(b'?', |i| 0x80 + i as u8),
     });
     format!("<{}>", bytes.map(|b| format!("{b:02x}")).collect::<String>())
 }

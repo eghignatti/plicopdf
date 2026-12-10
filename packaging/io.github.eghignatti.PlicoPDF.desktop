@@ -7,5 +7,5 @@ Exec=plicopdf %f
 Icon=io.github.eghignatti.PlicoPDF
 Terminal=false
 Categories=Office;Viewer;
-MimeType=application/pdf;
+MimeType=application/pdf;text/markdown;
 Keywords=pdf;sign;signature;stamp;form;

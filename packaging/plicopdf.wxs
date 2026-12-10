@@ -22,6 +22,11 @@
               <Verb Id="open" Command="Apri con PlicoPDF" Argument="&quot;%1&quot;" />
             </Extension>
           </ProgId>
+          <ProgId Id="PlicoPDF.md" Description="Documento Markdown" Icon="plicopdf.ico" Advertise="yes">
+            <Extension Id="md" ContentType="text/markdown">
+              <Verb Id="open" Command="Apri con PlicoPDF" Argument="&quot;%1&quot;" />
+            </Extension>
+          </ProgId>
         </Component>
         <Component>
           <File Source="LICENSE" Name="LICENSE.txt" />

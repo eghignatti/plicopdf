@@ -15,12 +15,14 @@
       <li>Sign: draw a signature or extract it from a photo or scan</li>
       <li>Text and image stamps, free text</li>
       <li>Rotate, reorder, delete, insert, extract and replace pages</li>
+      <li>View Markdown files and save them as PDF or plain text</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.eghignatti.PlicoPDF.desktop</launchable>
   <url type="homepage">https://github.com/eghignatti/plicopdf</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.0" date="2026-12-10" />
     <release version="0.2.0" date="2026-11-25" />
     <release version="0.1.0" date="2026-10-29" />
   </releases>

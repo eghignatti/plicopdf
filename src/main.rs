@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ink;
+mod md;
 mod pdf;
 mod print;
 
@@ -413,6 +414,8 @@ struct App {
     update: std::sync::Arc<std::sync::OnceLock<String>>,
     doc: Option<Doc>,
     path: Option<PathBuf>,
+    /// Il testo del Markdown aperto, per salvarlo come testo; None per i PDF.
+    text: Option<String>,
     cur: usize,
     /// Pagine selezionate con Ctrl/Maiusc + clic sulle miniature.
     sel: BTreeSet<usize>,
@@ -559,6 +562,30 @@ fn image_tab(ui: &mut egui::Ui, import: &mut Option<Import>, msg: &mut String, e
     import.as_ref().is_some_and(|i| i.result.is_some())
 }
 
+fn is_markdown(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+/// Un PDF così com'è; un Markdown impaginato in PDF, insieme al suo testo.
+fn load(path: &Path) -> Res<(Doc, Option<String>)> {
+    if !is_markdown(path) {
+        return Ok((Doc::open(path)?, None));
+    }
+    let (bytes, text) = md::render(&String::from_utf8_lossy(&std::fs::read(path)?))?;
+    Ok((Doc::from_bytes(&bytes)?, Some(text)))
+}
+
+/// Dialogo "Apri": PDF e Markdown.
+fn open_dialog(current: &Option<PathBuf>) -> Option<PathBuf> {
+    // Il primo filtro è quello proposto: li comprende entrambi.
+    let dialog = rfd::FileDialog::new().add_filter("PDF e Markdown", &["pdf", "md", "markdown"]);
+    match current.as_ref().and_then(|p| p.parent()) {
+        Some(dir) => dialog.set_directory(dir),
+        None => dialog,
+    }
+    .pick_file()
+}
+
 /// Dialogo per i PDF, aperto nella cartella del documento corrente.
 fn pdf_dialog(current: &Option<PathBuf>) -> rfd::FileDialog {
     let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
@@ -580,6 +607,7 @@ impl App {
             update: Default::default(),
             doc: None,
             path: None,
+            text: None,
             cur: 0,
             sel: BTreeSet::new(),
             zoom: 1.0,
@@ -689,8 +717,9 @@ impl App {
             self.confirm = Some(Pending::Open(path));
             return;
         }
-        match Doc::open(&path) {
-            Ok(d) => {
+        match load(&path) {
+            Ok((d, text)) => {
+                self.text = text;
                 (self.doc, self.path, self.cur, self.tool) = (Some(d), Some(path), 0, None);
                 self.sel.clear();
                 (self.items, self.picked, self.note, self.history) = (vec![], None, None, vec![]);
@@ -707,12 +736,25 @@ impl App {
     /// Salva; restituisce false se l'utente annulla o il salvataggio fallisce.
     fn save(&mut self, save_as: bool) -> bool {
         let Some(doc) = &mut self.doc else { return false };
+        // Un Markdown non si sovrascrive mai con il PDF: si chiede sempre dove salvare.
+        let source = self.path.as_deref().filter(|p| is_markdown(p));
         let path = match &self.path {
-            Some(p) if !save_as => p.clone(),
-            _ => match pdf_dialog(&self.path).save_file() {
-                Some(p) => p,
-                None => return false,
-            },
+            Some(p) if !save_as && source.is_none() => p.clone(),
+            _ => {
+                let mut dialog = pdf_dialog(&self.path);
+                if let Some(stem) = source.and_then(Path::file_stem) {
+                    dialog = dialog.set_file_name(format!("{}.pdf", stem.to_string_lossy()));
+                }
+                match dialog.save_file() {
+                    Some(mut p) => {
+                        if is_markdown(&p) {
+                            p.set_extension("pdf");
+                        }
+                        p
+                    }
+                    None => return false,
+                }
+            }
         };
         // Gli oggetti posati vengono impressi ora; "Annulla" li riporta modificabili.
         let placed = self.items.iter().map(|o| o.item.clone()).collect::<Vec<_>>();
@@ -737,6 +779,24 @@ impl App {
                 false
             }
         }
+    }
+
+    /// Salva il testo del Markdown, senza i segni di formattazione.
+    fn save_text(&mut self) {
+        let Some(text) = &self.text else { return };
+        let stem = self.path.as_deref().and_then(Path::file_stem).unwrap_or_default().to_string_lossy();
+        let mut dialog = rfd::FileDialog::new().add_filter("Testo", &["txt"]).set_file_name(format!("{stem}.txt"));
+        if let Some(dir) = self.path.as_deref().and_then(Path::parent) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(mut path) = dialog.save_file() else { return };
+        if is_markdown(&path) {
+            path.set_extension("txt");
+        }
+        self.msg = match std::fs::write(&path, text) {
+            Ok(()) => format!("Salvato {}", path.display()),
+            Err(e) => format!("Salvataggio fallito: {e}"),
+        };
     }
 
     /// Chiede cosa fare delle modifiche non salvate, poi esegue l'azione sospesa.
@@ -882,7 +942,7 @@ impl App {
         ui.horizontal(|ui| {
             group(ui, "File", |ui| {
                 if icon(ui, ph::FOLDER_OPEN, "Apri (Ctrl+O)", true)
-                    && let Some(p) = pdf_dialog(&self.path).pick_file()
+                    && let Some(p) = open_dialog(&self.path)
                 {
                     self.open(p);
                 }
@@ -891,6 +951,9 @@ impl App {
                 }
                 if icon(ui, ph::FLOPPY_DISK_BACK, "Salva con nome…", has) {
                     self.save(true);
+                }
+                if self.text.is_some() && icon(ui, ph::FILE_TXT, "Salva come testo (.txt)", true) {
+                    self.save_text();
                 }
                 if icon(ui, ph::PRINTER, "Stampa (Ctrl+P)", has && self.printing.is_none()) {
                     self.print(ui.ctx());
@@ -1390,7 +1453,7 @@ impl App {
     fn page_view(&mut self, ui: &mut egui::Ui) -> Option<Act> {
         const GAP: f32 = 12.0;
         let Some(doc) = &self.doc else {
-            ui.centered_and_justified(|ui| ui.weak("Apri un PDF (Ctrl+O) o trascinalo qui"));
+            ui.centered_and_justified(|ui| ui.weak("Apri un PDF o un Markdown (Ctrl+O) o trascinalo qui"));
             return None;
         };
         let sizes: Vec<egui::Vec2> = (0..doc.len()).map(|i| doc.page_size(i).map_or(vec2(595.0, 842.0), |(w, h)| vec2(w, h))).collect();
@@ -1725,7 +1788,7 @@ impl eframe::App for App {
         let mut act = None;
         let ctrl = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key));
         if ctrl(egui::Key::O)
-            && let Some(p) = pdf_dialog(&self.path).pick_file()
+            && let Some(p) = open_dialog(&self.path)
         {
             self.open(p);
         }
